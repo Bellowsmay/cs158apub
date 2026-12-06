@@ -246,3 +246,104 @@ about 2 × BDP in flight (from the algorithm). At 4 × BDP, the buffer is large 
 while BBR limits its data in flight, so CUBIC wins with 59%. Jain's index shows the same pattern, as 0.530 at 0.1 × BDP is close to 0.5, which means one flow dominates, and it rises to 0.625 at 1 × BDP and 0.966 at 4 × BDP, where the split is nearly even.
 
 BBR keeps 2 × (link speed × minimum RTT) in flight with lowest RTT it saw in the last 10 seconds. When running BBR by itself E2, BBR used the true minimum RTT of about 20 ms. However in this experiment, CUBIC keeps the queue full, so BBR's minimum RTT may be higher, which leads to more data in flight, which may explain why still BBR gets ~41% of the throughput at 4 × BDP.
+Line 2 runs in the foreground, so the prompt returns when the flow ends. When it does, look at what you recorded:
+
+```
+mininet> sh head -20 demo_ss.txt
+mininet> sh grep -o 'cwnd:[0-9]*' demo_ss.txt | head -40
+mininet> sh python3 -c "import json; d = json.load(open('demo.json')); print([round(i['sum']['bits_per_second'] / 1e6, 1) for i in d['intervals']])"
+mininet> exit
+```
+
+- `demo_ss.txt` holds a timestamp line, then the `ss` output: `cwnd:` (packets), `rtt:` (ms), `bytes_acked:`, and more.
+- **Each sample shows two connections.** `iperf3` opens a control connection to port 5201 next to the data connection. The data connection is the one with the much larger `bytes_acked:`. Only its cwnd is interesting.
+- `demo.json` holds one throughput value per 0.5 s interval, which the last command prints in Mbps.
+
+## E5. Random (non-congestion) loss
+
+### Hypothesis
+
+Random packet loss should reduce Reno and CUBIC throughput substantially because
+both algorithms interpret loss as a sign of congestion. BBR should degrade less
+because it estimates bottleneck bandwidth and round-trip propagation time rather
+than using every loss as a congestion signal. Reno should be closest to the
+Mathis throughput model.
+
+### Setup and reproduction
+
+The experiment used the shared dumbbell topology with one flow from `snd0` to
+`rcv0`:
+
+- bottleneck capacity: 50 Mbps
+- sender access delay: 10 ms one way, giving approximately 20 ms minimum RTT
+- bottleneck buffer: 1 × BDP = 83 packets
+- random loss: applied only to data packets leaving `s1` toward `s2`
+- algorithms: Reno, CUBIC, and BBR
+- loss settings: `0.01`, `0.1`, `0.5`, `1`, and `2` percent
+- trials: 5 per algorithm and loss setting, for 75 trials total
+
+The VM environment was Multipass on an Apple Silicon Mac: Ubuntu 26.04.1 LTS,
+Linux kernel 7.0.0-43-generic, 2 vCPUs, 4 GB RAM, and a 10 GB disk. CPU-awake
+loops were left running during Mininet experiments to keep emulated timers
+stable.
+
+The automated collection command was:
+
+```bash
+sudo python3 e5_automation.py --skip-existing
+```
+
+The analysis and plot were regenerated from the raw files with:
+
+```bash
+python3 project-cc/e5/e5_analysis.py
+```
+
+The automation starts the `ss` sampler before each 60-second iperf3 flow. It
+skips the first 5 seconds of each JSON file when calculating steady-state
+throughput. The sampler selects the data socket using the largest
+`bytes_acked` value because iperf3 also creates a control socket.
+
+### Results
+
+The table reports mean ± sample standard deviation over five trials. Throughput
+is in Mbps. The loss percentage is converted to probability using
+`p = loss_percent / 100`.
+
+| Loss (%) |      p |         Reno |        CUBIC |          BBR | Mathis prediction |
+| -------: | -----: | -----------: | -----------: | -----------: | ----------------: |
+|     0.01 | 0.0001 | 43.54 ± 1.27 | 46.66 ± 0.56 | 45.84 ± 0.49 |             49.37 |
+|      0.1 |  0.001 | 22.72 ± 1.02 | 22.07 ± 0.40 | 46.07 ± 0.31 |             21.73 |
+|      0.5 |  0.005 |  9.45 ± 0.48 |  8.90 ± 0.37 | 45.36 ± 0.54 |              9.51 |
+|        1 |   0.01 |  6.50 ± 0.33 |  5.97 ± 0.23 | 46.44 ± 0.34 |              6.61 |
+|        2 |   0.02 |  4.59 ± 0.12 |  3.91 ± 0.25 | 46.13 ± 0.09 |              4.62 |
+
+![E5 throughput under random loss](data/e5/e5_throughput.png)
+
+### Mathis model
+
+For each trial, the Mathis prediction was calculated as
+
+```text
+x = (MSS / RTT) × sqrt(3 / (2p))
+```
+
+with MSS and RTT taken from that trial's data-socket sampler measurements. MSS
+was 1448 bytes in the collected traces. The prediction was capped at 50 Mbps,
+because the bottleneck cannot deliver more than its configured capacity.
+
+### Interpretation
+
+The results support the hypothesis. At the smallest loss probability, all three
+algorithms remain close to the 50 Mbps bottleneck limit. As random loss
+increases, Reno and CUBIC throughput falls rapidly: at `p = 0.02`, Reno falls
+to about 4.6 Mbps and CUBIC to about 3.9 Mbps. BBR remains near 46 Mbps across
+all tested loss rates.
+
+Reno is close to the Mathis prediction at the larger loss probabilities. The
+match is not exact because Mathis is an idealized Reno model; the measured RTT
+includes queueing delay, and the Linux TCP implementation also includes
+retransmission timers, duplicate acknowledgments, and other implementation
+effects. CUBIC does not need to match Mathis because Mathis models Reno-like
+loss response, while BBR is based primarily on bandwidth and propagation-delay
+estimation.
