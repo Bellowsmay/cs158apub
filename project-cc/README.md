@@ -1,6 +1,78 @@
 # TCP Congestion Control Study: Reno vs CUBIC vs BBR
+## E1. Single flow, cwnd(t) ----------------------------------------------------------------------------
 
-## E2. Vary B / BDP
+### Hypothesis
+
+Reno's graph will have a sawtooth pattern using AIMD (Additive Increase Multiplicative Decrease).
+Cubic will have a cubic increase that tappers near the top leading into a sharp drop.
+BBR will stay rather consistent in 1 range of packets sent with periodic dips.
+
+### Setup and reproduction
+The experiment used the shared dumbbell topology with one flow from `snd0` to
+`rcv0`:
+
+- bottleneck capacity: 50 Mbps
+- sender access delay: 10 ms one way
+- BDP: 83 packets
+- bottleneck buffer: --buf 1
+- algorithms: Reno, CUBIC, and BBR
+- trials: 5 per algorithm and buffer size, for 15 trials total
+- flow length: 60 seconds
+
+The experiment ran in WSL2 on Windows 11 (Ubuntu 26.04.1 LTS, 6.18.33.
+2-microsoft-standard-WSL2 16 CPU cores)
+On a 13th Gen Intel(R) Core(TM) i7-13620H
+
+How To Generate The Graphs From Current Data
+1. cd project-cc\e1
+2. Ensure all 15 json and txt files are in the folder
+2. Run the script of the graph you want to generate (pre-generated graphs pngs are at in the data\e1 folder)
+        ie. python e1_t1_plot.py
+   There is a script for each trial and additional script that combines all the trials with standard deviation
+
+How to Re-Generate The Data
+1. Initiate your VM
+2. Start the network
+```bash
+cd data/e2
+sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --buf 1
+```
+3. Enter the following lines, replacing the algorithm names and trial numbers accordingly.
+  Enter: 
+  snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e1_b1_reno_t1_ss.txt &
+  Then enter the next line immediately after mininet prompts:
+  snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e1_b1_reno_t1.json
+
+### Results
+   ![Trial Average Graph](image.png)
+   ![Trial 1](data/e1/T1CwndComparison.png)
+   ![Trial 2](data/e1/T2CwndComparison.png)
+   ![Trial 3](data/e1/T3CwndComparison.png)
+   ![Trial 2](data/e1/T4CwndComparison.png)
+   ![Trial 5](data/e1/T5CwndComparison.png)
+
+### Interpretation
+The overall graphical shapes of Reno, Cubic, and BBR matches our predictions.
+The shapes shown in the Trial Average Graph vary due to it being an avergaing
+of all the trial data. Additionally, all flows and sampling algorithms were
+initiated manually, causing start and end time discrepencies between each
+congestion control algorithm flow. 
+
+All congestion control algorithms have a sharp spike in CWND (0 to 300) as they
+first initiate. While this isn't expected in the lecture models, it indicates that 
+all the congestion control models start by flooding the link with packets in order
+to observe available bandwidth.
+
+BBR does show very steep dips in cwnd which is normal due to it's algorithm probing different
+minimum RTT and maximum bandwidth such that it can calculate it's bandwidth delay product
+which it uses to adjust the cwnd.
+
+The Reno and Cubic graphs do have noticeable bumps and imperfections which may be explained
+as artifacts in the graphing program. However, Reno's bumps could also be caused by inconsistent
+packet ACK delivery causing inconsistent cwnd incrementation. Furthermore, both could be caused by
+slightly inconsistent round trip time (RTT) between packets.
+
+## E2. Vary B / BDP ------------------------------------------------------------------------------------
 
 ### Hypothesis
 
@@ -90,7 +162,7 @@ about every 10 seconds and drops cwnd to 4 packets for 200 ms (from the algorith
 about 2%. BBR's high largest delays (20 and 46 ms) likely come from its startup phase (it has exponenial growth at first)
 as the average delay is much lower than the highest.
 
-## E3. Two flows, same algorithm, different RTTs
+## E3. Two flows, same algorithm, different RTTs --------------------------------------------------------
 
 ### Hypothesis
 
@@ -175,7 +247,7 @@ than to the long one. If both flows see the same loss rate, the model predicts x
 The drop-tail queue can lead to synchronized loses which means the ratio would approach 2.974² ≈ 8.8. We didn't see this likely because the flows usually lost packets at different times, and
 this timing of when packets are lost between flows explains the variability of the throughput ratios in Reno across trials.
 
-## E4. BBR vs CUBIC
+## E4. BBR vs CUBIC --------------------------------------------------------------------------------------
 
 ### Hypothesis
 
@@ -259,7 +331,7 @@ mininet> exit
 - **Each sample shows two connections.** `iperf3` opens a control connection to port 5201 next to the data connection. The data connection is the one with the much larger `bytes_acked:`. Only its cwnd is interesting.
 - `demo.json` holds one throughput value per 0.5 s interval, which the last command prints in Mbps.
 
-## E5. Random (non-congestion) loss
+## E5. Random (non-congestion) loss -----------------------------------------------------------------------
 
 ### Hypothesis
 
