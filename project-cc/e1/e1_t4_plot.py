@@ -1,7 +1,14 @@
 import re
 import matplotlib.pyplot as plt
+import numpy as np
 
 #Note: only use the values that are greater than 186 (the control bytes_acked)
+
+trial = 4
+reno_file_name = f"e1_b1_reno_t{trial}_ss.txt"
+cubic_file_name = f"e1_b1_cubic_t{trial}_ss.txt"
+bbr_file_name = f"e1_b1_bbr_t{trial}_ss.txt"
+graph_name = f"E1: TCP Congestion Window Comparison T{trial}"
 
 def parse_file(filename):
     samples = []        #The list of samples (timestamp, cwnd, bytes acked)
@@ -49,9 +56,9 @@ def parse_file(filename):
     cwnd_values = [s["cwnd"] for s in samples]
     return timestamps, cwnd_values
 
-reno_time, reno_cwnd = parse_file("e1_b1_reno_t1_ss.txt")
-cubic_time, cubic_cwnd = parse_file("e1_b1_cubic_t1_ss.txt")
-bbr_time, bbr_cwnd = parse_file("e1_b1_bbr_t1_ss.txt")
+reno_time, reno_cwnd = parse_file(reno_file_name)
+cubic_time, cubic_cwnd = parse_file(cubic_file_name)
+bbr_time, bbr_cwnd = parse_file(bbr_file_name)
 
 # Plot all three algorithms
 plt.plot(reno_time, reno_cwnd, label="Reno")
@@ -60,7 +67,7 @@ plt.plot(bbr_time, bbr_cwnd, label="BBR")
 
 plt.xlabel("Time (seconds)")
 plt.ylabel("Congestion Window (packets)")
-plt.title("E1: TCP Congestion Window Comparison")
+plt.title(graph_name)
 plt.legend()
 plt.grid(True)
 plt.show()
