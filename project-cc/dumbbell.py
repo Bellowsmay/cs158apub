@@ -83,33 +83,17 @@ class Dumbbell(Topo):
             self.addLink(rcv, s2)
 
 
+# Return (RTT_min in seconds, BDP in packets, buffer B in packets).
+def buffer_packets(bw, delay, buf):
+    rtt = 2 * float(delay.removesuffix('ms')) / 1000  # '10ms' -> 0.02
+    bdp_pkts = (bw * 1000000 * rtt) / (MTU * 8)       # MTU * 8 = bits per packet
+    q = max(1, int(buf * bdp_pkts))                   # whole packets, at least 1
+    return rtt, bdp_pkts, q
 
 
-
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument('--bw', type=float, default=50,
-                   help='bottleneck capacity C in Mbps (default 50)')
-    p.add_argument('--delay', default='10ms',
-                   help='one-way delay d on each sender link; RTT_min = 2d (default 10ms)')
-    p.add_argument('--delay1', default=None,
-                   help='one-way delay d1 for snd1 only, for E3 (default: same as --delay)')
-    p.add_argument('--buf', type=float, default=1,
-                   help='bottleneck buffer B in units of BDP (default 1)')
-    p.add_argument('--loss', type=float, default=0,
-                   help='random loss on the bottleneck in percent, for E5 (default 0)')
-    a = p.parse_args()
-
-    # TODO 3: Compute RTT_min (seconds), the BDP in packets, and the buffer
-    # q = buf x BDP in packets (at least 1). Use snd0's delay (--delay).
-    rtt = 2 * float(a.delay.removesuffix('ms')) / 1000 #use the user input and remove the ms
-    bottleneckCap = a.bw
-    bdp_pkts = (a.bw * 1000000 * rtt) / (MTU * 8) #(MTU * 8) is bits per packet
-    q = max(1, int(a.buf * bdp_pkts)) #at least 1 packet. Whole number rounding down
-    print(f'*** RTT_min = {rtt * 1000:.0f} ms, BDP = {bdp_pkts:.0f} pkts, '
-          f'B = {a.buf} x BDP = {q} pkts')
-
-    topo = Dumbbell(bw=a.bw, delay=a.delay, delay1=a.delay1, q=q, loss=a.loss)
+# Build and start the dumbbell with iperf3 servers running; return the net.
+def start_network(bw, delay, q, delay1=None, loss=0):
+    topo = Dumbbell(bw=bw, delay=delay, delay1=delay1, q=q, loss=loss)
     # Standalone learning switches: no OpenFlow controller needed
     net = Mininet(topo=topo, link=TCLink, switch=OVSBridge, controller=None)
     net.start()
@@ -128,10 +112,35 @@ def main():
         if h.name.startswith('rcv'):
             h.cmd('iperf3 -s -D')
 
-    CLI(net)
+    return net
 
+
+def stop_network(net):
     os.system('pkill -f "iperf3 -s"')
     net.stop()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--bw', type=float, default=50,
+                   help='bottleneck capacity C in Mbps (default 50)')
+    p.add_argument('--delay', default='10ms',
+                   help='one-way delay d on each sender link; RTT_min = 2d (default 10ms)')
+    p.add_argument('--delay1', default=None,
+                   help='one-way delay d1 for snd1 only, for E3 (default: same as --delay)')
+    p.add_argument('--buf', type=float, default=1,
+                   help='bottleneck buffer B in units of BDP (default 1)')
+    p.add_argument('--loss', type=float, default=0,
+                   help='random loss on the bottleneck in percent, for E5 (default 0)')
+    a = p.parse_args()
+
+    rtt, bdp_pkts, q = buffer_packets(a.bw, a.delay, a.buf)
+    print(f'*** RTT_min = {rtt * 1000:.0f} ms, BDP = {bdp_pkts:.0f} pkts, '
+          f'B = {a.buf} x BDP = {q} pkts')
+
+    net = start_network(a.bw, a.delay, q, delay1=a.delay1, loss=a.loss)
+    CLI(net)
+    stop_network(net)
 
 
 if __name__ == '__main__':

@@ -1,183 +1,260 @@
-# Mininet Hands-On
+# TCP Congestion Control Study: Reno vs CUBIC vs BBR
 
-| Step | Script | You learn |
-|---|---|---|
-| 0 | – | Check your `mininet` setup is ready |
-| 1 | `step1_basic.py` | Topology class, hosts, switches, links, interface names, the `mininet>` CLI |
-| 2 | `step2_shaped_link.py` | `TCLink`: bandwidth and delay, and how to verify them |
-| 3 | `step3_per_side.py` | `params1` / `params2`: configuring only one end of a link |
-| 4 | (reuses step 2) | Running one trial: the `ss` sampler + `iperf3`, and reading their output |
-| – | – | Wrap-up: from here to `dumbbell.py` |
+## E2. Vary B / BDP
 
-## Before class
-- Mininet runs on Linux only. If you use macOS or Windows, use [Multipass](https://canonical.com/multipass) to run an Ubuntu VM. From your own machine, in this directory:
-  ```bash
-  multipass launch --name cc --cpus 2 --memory 4G --disk 10G                     # create the VM
-  multipass transfer step1_basic.py step2_shaped_link.py step3_per_side.py cc:   # copy this directory's scripts into the VM
-  multipass shell cc                                                             # open a shell inside it
-  ```
-- Inside the Ubuntu VM, install the tools and load BBR:
-  ```bash
-  sudo apt update
-  sudo apt install mininet openvswitch-switch iperf3 ethtool
-  sudo modprobe tcp_bbr                                # load the BBR kernel module (Reno and CUBIC are built in)
-  sysctl net.ipv4.tcp_available_congestion_control    # must list reno cubic bbr
-  ```
-- **Apple Silicon Macs only: keep the VM's CPUs awake.** When a VM CPU goes idle, macOS wakes it late, so Mininet's delays fire tens of milliseconds late. Before using Mininet, open a second VM shell (`multipass shell cc`), run this, and leave that shell open:
-  ```bash
-  for i in $(seq $(nproc)); do chrt -i 0 sh -c 'while :; do :; done' & done   # one busy loop per VM CPU
-  ```
-  `chrt -i 0` runs the loops at the lowest scheduling priority, so they only use CPU time that nothing else wants. Stop them with `pkill -f 'while :'` when you are done.
+### Hypothesis
 
----
+Reno and CUBIC should fill whatever buffer provided because both keep
+increasing cwnd until a packet is dropped. Their queueing delay should
+grow with the buffer size and approach B / C, while utilization should stop
+improving once the buffer reaches about 1 × BDP. BBR should keep the queueing
+delay low at every buffer size because it doesn't wait for a loss unlike the others.
 
-## Step 0: Check your VM
-Inside the VM:
+### Setup and reproduction
+
+The experiment used the shared dumbbell topology with one flow from `snd0` to
+`rcv0`:
+
+- bottleneck capacity: 50 Mbps
+- sender access delay: 10 ms one way, giving a measured minimum RTT of 20.3 ms
+- BDP: 83 packets
+- bottleneck buffer: 0.1, 1, and 4 × BDP
+- algorithms: Reno, CUBIC, and BBR
+- trials: 5 per algorithm and buffer size, for 45 trials total
+- flow length: 60 seconds
+
+The experiment ran in WSL2 on Windows 11 (Ubuntu 24.04.1 LTS, Linux kernel
+6.6.87.2-microsoft-standard-WSL2) on an Intel Core i9-13900H with 20 logical
+CPUs and 15 GiB of memory.
+
+Start the network once for each buffer size (`--buf 0.1`, `1`, and `4`):
+
 ```bash
-ls                                                   # the three step*.py files
-sudo mn -c                                           # clean up anything left from earlier runs
+cd data/e2
+sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --buf 1
 ```
-`sudo mn -c` is the command to remember. **Whenever a Mininet script crashes, run it before trying again.**
 
----
+Then run each algorithm (`reno`, `cubic`, `bbr`) for trials `t1` to `t5`. For
+example, Reno, trial 1, with a 1 × BDP buffer:
 
-## Step 1: Your first topology
 ```
-h1 --- s1 --- h2
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e2_b1_reno_t1_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e2_b1_reno_t1.json
 ```
-Open `step1_basic.py` and read it. It has three parts:
-1. A `Topo` subclass whose `build()` adds a switch, two hosts with fixed IP addresses, and two links.
-2. `Mininet(topo=..., switch=OVSBridge, controller=None)`, which creates the network. `OVSBridge` with no controller is a plain learning switch, which is all we need.
-3. `net.start()`, `CLI(net)` (the interactive prompt), and `net.stop()`.
 
-Run it:
+The analysis and plots were regenerated from the raw files with (run from
+`project-cc`):
+
 ```bash
-sudo python3 step1_basic.py
+python3 e2/pe2_plot.py
 ```
-Try these at the `mininet>` prompt:
-```
-mininet> nodes                  # all hosts and switches
-mininet> net                    # who is connected to whom, through which interface
-mininet> h1 ip addr show h1-eth0
-mininet> h1 ping -c 3 h2        # the CLI replaces "h2" with h2's IP address
-mininet> pingall
-mininet> exit
-```
-- A line that starts with a host name runs the rest of the line **on that host**. Each host has its own network interfaces, but all hosts share the VM's files.
-- **Interface names come from the order you add links.** In `net`, `h1` is on `s1-eth1` and `h2` on `s1-eth2`, because the `h1` link was added first. The dumbbell template relies on this: the bottleneck must be the first link so that it becomes `s1-eth1`.
 
----
+### Results
 
-## Step 2: Shape a link with `TCLink`
-```
-h1 ==[bw, delay]== s1 --- h2
-```
-In `step2_shaped_link.py`, the only new parts are `link=TCLink` in `Mininet(...)` and the options on the first link:
-```python
-self.addLink(h1, s1, bw=bw, delay=delay)
-```
-Run it with a 10 Mbps, 5 ms link:
+The table reports mean ± sample standard deviation over five trials.
+"Queueing delay" is the average of RTT − RTT_min over the whole run. "Largest
+measured delay" is the single largest RTT − RTT_min in each run.
+
+| Algorithm | Buffer (BDP) | Queueing delay (ms) | Predicted peak (ms) | Largest measured delay (ms) | Utilization U |
+| --------- | ------------ | ------------------- | ------------------- | --------------------------- | ------------- |
+| Reno      | 0.1          | 0.19 ± 0.00         | 2.03                | 2.10 ± 0.04                 | 0.760 ± 0.002 |
+| CUBIC     | 0.1          | 0.22 ± 0.01         | 2.03                | 2.14 ± 0.27                 | 0.851 ± 0.001 |
+| BBR       | 0.1          | 0.36 ± 0.01         | 2.03                | 2.66 ± 0.15                 | 0.926 ± 0.001 |
+| Reno      | 1            | 10.50 ± 0.15        | 20.30               | 21.71 ± 1.26                | 0.955 ± 0.002 |
+| CUBIC     | 1            | 14.82 ± 0.17        | 20.30               | 22.05 ± 2.60                | 0.956 ± 0.001 |
+| BBR       | 1            | 3.46 ± 0.03         | 20.30               | 20.05 ± 0.10                | 0.936 ± 0.003 |
+| Reno      | 4            | 56.34 ± 0.02        | 81.20               | 80.99 ± 0.17                | 0.955 ± 0.001 |
+| CUBIC     | 4            | 65.19 ± 0.09        | 81.20               | 81.23 ± 0.44                | 0.955 ± 0.001 |
+| BBR       | 4            | 3.55 ± 0.07         | 81.20               | 45.67 ± 0.17                | 0.936 ± 0.000 |
+
+![E2 queueing delay](data/e2/e2_queueing_delay.png)
+
+![E2 link utilization](data/e2/e2_utilization.png)
+
+### Interpretation
+
+Reno and CUBIC fill each buffer given, as seen from the fact
+that from 1 to 4 × BDP, Reno's queueing delay rises from 10.5 to 56.3 ms
+while the utilization doesn't change, and their largest measured delay reaches the
+predicted B / C at every buffer size. CUBIC has a larger queueing delay than Reno
+because it cuts cwnd to 70% after a loss instead of 50%. At 0.1 × BDP, the buffer is too
+small, which means after each loss, the link would be mostly idle,
+so Reno reaches only 0.760 utilization and CUBIC 0.851. BBR keeps its average
+delay near 3.5 ms at every buffer size and keeps 0.926 utilization even at
+0.1 × BDP, because it doesn't cut its rate after a loss.
+
+To explain some deviations, the average delay is below B / C because the buffer is
+only full just before a loss, and B / C predicts a peak rather than average. Utilization stops at 0.955
+instead of 1 because iperf3 counts only data and not headers. BBR stops lower at 0.936 because it enters ProbeRTT
+about every 10 seconds and drops cwnd to 4 packets for 200 ms (from the algorithm), which costs
+about 2%. BBR's high largest delays (20 and 46 ms) likely come from its startup phase (it has exponenial growth at first)
+as the average delay is much lower than the highest.
+
+## E3. Two flows, same algorithm, different RTTs
+
+### Hypothesis
+
+When two flows with different RTTs share a bottleneck, the flow with
+shorter RTT should get more throughput. With Reno, cwnd grows by about one
+packet per RTT, so the throughput ratio x_0 / x_1 should be at least the RTT
+ratio RTT_1 / RTT_0. CUBIC should have less of this effect because its cwnd growth
+depends more on the time since the last loss.
+
+### Setup and reproduction
+
+The experiment used the shared dumbbell topology with two flows of the same
+algorithm, `snd0` to `rcv0` and `snd1` to `rcv1`:
+
+- bottleneck capacity: 50 Mbps
+- `snd0` access delay: 10 ms one way (20 ms configured RTT)
+- `snd1` access delay: 40 ms one way (80 ms configured RTT)
+- bottleneck buffer: 1 × BDP = 83 packets
+- algorithms: Reno and CUBIC
+- trials: 5 per algorithm, for 10 trials total
+- flow length: 60 seconds, with both flows started together
+
+The experiment ran in WSL2 on Windows 11 (Ubuntu 24.04.1 LTS, Linux kernel
+6.6.87.2-microsoft-standard-WSL2) on an Intel Core i9-13900H with 20 logical
+CPUs and 15 GiB of memory.
+
+Start the network once:
+
 ```bash
-sudo python3 step2_shaped_link.py --bw 10 --delay 5ms
+cd data/e3
+sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --delay1 40ms --buf 1
 ```
 
-**Predict first, then measure.** Write down your predictions for the RTT and the throughput, then run:
-```
-mininet> h1 ping -c 5 10.0.0.2
-mininet> h1 iperf3 -c 10.0.0.2 -t 5
-```
-Expected:
-- **RTT ≈ 10 ms, not 5 ms.** `TCLink` applies the options to **both ends** of the link, so the 5 ms delay is added once on the way out (`h1-eth0`) and once on the way back (`s1-eth1`). In general, `RTT = 2 × delay`. Ignore the first ping, which also waits for ARP.
-  - The other RTTs should be nearly identical (e.g. all 10.1 ms). If they jump around between 10 and 50 ms, your VM's CPUs are going idle: on an Apple Silicon Mac, start the CPU loops from **Before class**.
-- **Throughput ≈ 9.5 Mbps.** That is the 10 Mbps rate minus packet headers. Read it from the **`receiver`** line of the final summary. The per-second lines are measured at the sender, which can get ahead of the link, so a few of them may read above 10 Mbps.
+Then run `reno` and `cubic` for trials `t1` to `t5`. For example, Reno,
+trial 1:
 
-See how Mininet implemented it:
 ```
-mininet> h1 tc qdisc show dev h1-eth0
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e3_d40_reno_t1_snd0_ss.txt &
+mininet> snd1 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.102:5201; sleep 0.01; done' > e3_d40_reno_t1_snd1_ss.txt &
+mininet> snd1 iperf3 -c 10.0.0.102 -C reno -t 60 -i 0.5 -J --logfile e3_d40_reno_t1_snd1.json &
+mininet> snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e3_d40_reno_t1_snd0.json
 ```
-- `htb` is the rate limiter (the `bw`), and `netem` adds the `delay`. Its `limit` is the queue size in **packets**. Here it is netem's default, 1000, because we did not set `max_queue_size`.
 
-**Exercise.** `exit`, restart with `--delay 20ms`, and check that the RTT is now about 40 ms.
+The analysis and plots were regenerated from the raw files with (run from
+`project-cc`):
 
----
-
-## Step 3: Configure only one end with `params1` / `params2`
-```
-h1 --- s1 ==[loss on one side]== h2
-```
-Options passed directly to `addLink` apply to both ends, as in Step 2. To configure **only one end**, pass a dictionary for each end:
-```python
-self.addLink(s1, h2, params1=lossy, params2={})   # params1 -> s1's end (s1-eth2), params2 -> h2's end (h2-eth0)
-```
-A queue (qdisc) only affects packets **leaving** its interface. So the lossy end decides which direction loses packets.
-
-Run it with 5% loss on `s1`'s end. This drops data going from `h1` to `h2`:
 ```bash
-sudo python3 step3_per_side.py --side s1
+python3 e3/pe3_plot.py data/e3/e3_d40_reno_t1_snd0_ss.txt
+python3 e3/pe3_plot.py data/e3/e3_d40_cubic_t1_snd0_ss.txt
 ```
-```
-mininet> sh tc qdisc show dev s1-eth2    # netem with loss 5% and limit 50
-mininet> h2 tc qdisc show dev h2-eth0    # no netem: this end is untouched
-mininet> h1 ping -c 50 -i 0.2 10.0.0.2
-mininet> h1 iperf3 -c 10.0.0.2 -t 5      # note the Retr (retransmissions) column
-mininet> exit
-```
-Now put the loss on `h2`'s end. This drops the ACKs going back from `h2` to `h1` instead:
+
+### Results
+
+The table reports mean ± sample standard deviation over five trials. The
+Jain's index row is read from the plots.
+
+| Result                          | Reno               | CUBIC              |
+| ------------------------------- | ------------------ | ------------------ |
+| RTT_0 (ms)                      | 30.44 ± 0.16       | 33.77 ± 0.49       |
+| RTT_1 (ms)                      | 90.53 ± 0.33       | 92.93 ± 1.86       |
+| RTT ratio, RTT_1 / RTT_0        | 2.974 ± 0.006      | 2.752 ± 0.021      |
+| **Throughput ratio, x_0 / x_1** | **3.413 ± 0.596**  | **1.795 ± 0.278**  |
+| Jain's index (line in the plot) | about 0.72 to 0.85 | about 0.87 to 0.96 |
+
+The per-trial Reno throughput ratios were 2.42, 3.57, 3.56, 3.48, and 4.03.
+
+![E3 Reno fairness](data/e3/e3_d40_reno_jain_fairness.png)
+
+![E3 CUBIC fairness](data/e3/e3_d40_cubic_jain_fairness.png)
+
+### Interpretation
+
+The flow with shorter RTT wins in both algorithms, but the gap is much smaller in CUBIC.
+Reno's throughput ratio (3.41) is close to its RTT ratio (2.97), because Reno grows cwnd by about one
+packet per RTT (congestion avoidance). CUBIC's ratio (1.80) is below its RTT ratio (2.75), because
+its cwnd grows with the time since the last loss rather than per RTT.
+Neither Jain's index plot has a trend towards 1 because the RTT difference is always there.
+
+For one deviation, you'd expect an RTT ratio of 4 because snd1's delay is 4 times snd0's, but the measured ratio is about 3.
+This may be because both flows also wait ~10ms in the shared queue, which adds proportionally more to the short RTT
+than to the long one. If both flows see the same loss rate, the model predicts x_0 / x_1 = RTT_1 / RTT_0, and Reno's throughput ratio (3.41) is close to its RTT ratio (2.97).
+The drop-tail queue can lead to synchronized loses which means the ratio would approach 2.974² ≈ 8.8. We didn't see this likely because the flows usually lost packets at different times, and
+this timing of when packets are lost between flows explains the variability of the throughput ratios in Reno across trials.
+
+## E4. BBR vs CUBIC
+
+### Hypothesis
+
+When a BBR flow and CUBIC flow share the bottleneck, BBR should be come up on top
+with small buffers, because CUBIC cuts cwnd after every loss and BBR doesn't.
+With larger buffers, CUBIC should be able to win, because it can fill the
+queue while BBR limits how much data it keeps in flight.
+
+### Setup and reproduction
+
+The experiment used the shared dumbbell topology with BBR from `snd0` to `rcv0`
+and CUBIC from `snd1` to `rcv1`:
+
+- bottleneck capacity: 50 Mbps
+- access delay: 10 ms one way for both senders, giving a minimum RTT of about
+  20 ms
+- bottleneck buffer: 0.1, 1, and 4 × BDP (8, 83, and 333 packets)
+- trials: 5 per buffer size, for 15 trials total
+- flow length: 60 seconds, with both flows started together
+
+The experiment ran in WSL2 on Windows 11 (Ubuntu 24.04.1 LTS, Linux kernel
+6.6.87.2-microsoft-standard-WSL2) on an Intel Core i9-13900H with 20 logical
+CPUs and 15 GiB of memory.
+
+Start the network once for each buffer size (`--buf 0.1`, `1`, and `4`):
+
 ```bash
-sudo python3 step3_per_side.py --side h2
+cd data/e4
+sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --buf 1
 ```
-Run the same `ping` and `iperf3` commands and compare:
-- **`ping` loses about 5% both times.** A ping needs both the request and the reply, so it can't tell which direction drops packets. Check the statistics.
-- **`iperf3` is very different.** With `--side s1`, data packets are lost: you see many retransmissions and much lower throughput. With `--side h2`, only ACKs are lost, and TCP barely notices because the next ACK covers the lost one.
-- Check `Retr` and the smaller `Cwnd` compared to the previous cases without losses.
-- `max_queue_size=50` shows up as `limit 50`. That is how you set the buffer `B` (in packets).
 
----
+Then run trials `t1` to `t5`. For example, trial 1 with a 1 × BDP buffer:
 
-## Step 4: Run one trial and read the output
-Restart Step 2's network:
+```
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e4_b1_bbr_t1_snd0_ss.txt &
+mininet> snd1 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.102:5201; sleep 0.01; done' > e4_b1_cubic_t1_snd1_ss.txt &
+mininet> snd1 iperf3 -c 10.0.0.102 -C cubic -t 60 -i 0.5 -J --logfile e4_b1_cubic_t1_snd1.json &
+mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e4_b1_bbr_t1_snd0.json
+```
+
+The analysis and plots were regenerated from the raw files with (run from
+`project-cc`):
+
 ```bash
-sudo python3 step2_shaped_link.py --bw 10 --delay 5ms
-```
-A trial is two commands: start the sampler in the background, then run the flow.
-```
-mininet> h1 timeout 25 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.2:5201; sleep 0.01; done' > demo_ss.txt &
-mininet> h1 iperf3 -c 10.0.0.2 -C cubic -t 20 -i 0.5 -J --logfile demo.json
+python3 e4/pe4_plot.py
 ```
 
-**Line 1: the sampler**
+### Results
 
-| Part | Meaning |
-|---|---|
-| `h1` | Run the rest of the line on host `h1`, the sender |
-| `timeout 25` | Kill the command after 25 s, so the sampler stops on its own a few seconds after the 20 s flow ends |
-| `sh -c '...'` | Run the quoted text as a small shell script |
-| `while :; do ...; done` | Loop forever (`:` always succeeds); `timeout` ends it |
-| `date +%s.%N` | Print the current time in seconds with nanoseconds, e.g. `1760000000.123456789`. This is the timestamp before each sample |
-| `ss -tin` | Print TCP sockets (`-t`) with internal info such as cwnd and RTT (`-i`), using numeric addresses (`-n`) |
-| `dst 10.0.0.2:5201` | Only the connections going to the `iperf3` server on `h2` (port 5201) |
-| `sleep 0.01` | Wait 10 ms before the next sample |
-| `> demo_ss.txt` | Save everything to `demo_ss.txt` instead of printing it |
-| `&` | Run in the background, so the prompt returns and you can type line 2 right away |
+The table reports mean ± sample standard deviation over five trials.
+Throughput is in Mbps.
 
-**Line 2: the flow**
+| Buffer (BDP) | BBR (Mbps)   | CUBIC (Mbps) | BBR share     | CUBIC share   | Jain's index  |
+| ------------ | ------------ | ------------ | ------------- | ------------- | ------------- |
+| 0.1          | 44.96 ± 0.09 | 1.36 ± 0.04  | 0.971 ± 0.001 | 0.029 ± 0.001 | 0.530 ± 0.001 |
+| 1            | 41.78 ± 0.38 | 5.28 ± 0.40  | 0.888 ± 0.008 | 0.112 ± 0.008 | 0.625 ± 0.010 |
+| 4            | 19.69 ± 1.14 | 28.61 ± 1.20 | 0.408 ± 0.024 | 0.592 ± 0.024 | 0.966 ± 0.018 |
 
-| Part | Meaning |
-|---|---|
-| `h1 iperf3 -c 10.0.0.2` | Run `iperf3` as a client on `h1` and connect to the server at `10.0.0.2` (`h2`) |
-| `-C cubic` | Use CUBIC congestion control for this connection (`reno`, `cubic`, or `bbr`) |
-| `-t 20` | Send for 20 s |
-| `-i 0.5` | Report throughput every 0.5 s |
-| `-J` | Write the report as JSON, which is easy to parse in Python |
-| `--logfile demo.json` | Save the report to `demo.json` instead of printing it |
+![E4 throughput share](data/e4/e4_throughput_share.png)
 
+![E4 fairness](data/e4/e4_jain_fairness.png)
+
+### Interpretation
+
+BBR has 97% of the throughput at 0.1 × BDP and 89% at 1 × BDP. With a small buffer, CUBIC cuts cwnd after every
+loss and stays small, while BBR does not slow down for loss and can keep up to
+about 2 × BDP in flight (from the algorithm). At 4 × BDP, the buffer is large enough for CUBIC to fill,
+while BBR limits its data in flight, so CUBIC wins with 59%. Jain's index shows the same pattern, as 0.530 at 0.1 × BDP is close to 0.5, which means one flow dominates, and it rises to 0.625 at 1 × BDP and 0.966 at 4 × BDP, where the split is nearly even.
+
+BBR keeps 2 × (link speed × minimum RTT) in flight with lowest RTT it saw in the last 10 seconds. When running BBR by itself E2, BBR used the true minimum RTT of about 20 ms. However in this experiment, CUBIC keeps the queue full, so BBR's minimum RTT may be higher, which leads to more data in flight, which may explain why still BBR gets ~41% of the throughput at 4 × BDP.
 Line 2 runs in the foreground, so the prompt returns when the flow ends. When it does, look at what you recorded:
+
 ```
 mininet> sh head -20 demo_ss.txt
 mininet> sh grep -o 'cwnd:[0-9]*' demo_ss.txt | head -40
 mininet> sh python3 -c "import json; d = json.load(open('demo.json')); print([round(i['sum']['bits_per_second'] / 1e6, 1) for i in d['intervals']])"
 mininet> exit
 ```
+
 - `demo_ss.txt` holds a timestamp line, then the `ss` output: `cwnd:` (packets), `rtt:` (ms), `bytes_acked:`, and more.
 - **Each sample shows two connections.** `iperf3` opens a control connection to port 5201 next to the data connection. The data connection is the one with the much larger `bytes_acked:`. Only its cwnd is interesting.
 - `demo.json` holds one throughput value per 0.5 s interval, which the last command prints in Mbps.
@@ -233,13 +310,13 @@ The table reports mean ± sample standard deviation over five trials. Throughput
 is in Mbps. The loss percentage is converted to probability using
 `p = loss_percent / 100`.
 
-| Loss (%) | p | Reno | CUBIC | BBR | Mathis prediction |
-|---:|---:|---:|---:|---:|---:|
-| 0.01 | 0.0001 | 43.54 ± 1.27 | 46.66 ± 0.56 | 45.84 ± 0.49 | 49.37 |
-| 0.1 | 0.001 | 22.72 ± 1.02 | 22.07 ± 0.40 | 46.07 ± 0.31 | 21.73 |
-| 0.5 | 0.005 | 9.45 ± 0.48 | 8.90 ± 0.37 | 45.36 ± 0.54 | 9.51 |
-| 1 | 0.01 | 6.50 ± 0.33 | 5.97 ± 0.23 | 46.44 ± 0.34 | 6.61 |
-| 2 | 0.02 | 4.59 ± 0.12 | 3.91 ± 0.25 | 46.13 ± 0.09 | 4.62 |
+| Loss (%) |      p |         Reno |        CUBIC |          BBR | Mathis prediction |
+| -------: | -----: | -----------: | -----------: | -----------: | ----------------: |
+|     0.01 | 0.0001 | 43.54 ± 1.27 | 46.66 ± 0.56 | 45.84 ± 0.49 |             49.37 |
+|      0.1 |  0.001 | 22.72 ± 1.02 | 22.07 ± 0.40 | 46.07 ± 0.31 |             21.73 |
+|      0.5 |  0.005 |  9.45 ± 0.48 |  8.90 ± 0.37 | 45.36 ± 0.54 |              9.51 |
+|        1 |   0.01 |  6.50 ± 0.33 |  5.97 ± 0.23 | 46.44 ± 0.34 |              6.61 |
+|        2 |   0.02 |  4.59 ± 0.12 |  3.91 ± 0.25 | 46.13 ± 0.09 |              4.62 |
 
 ![E5 throughput under random loss](data/e5/e5_throughput.png)
 
