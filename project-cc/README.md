@@ -24,17 +24,16 @@ The experiment ran in WSL2 on Windows 11 (Ubuntu 26.04.1 LTS, 6.18.33.
 On a 13th Gen Intel(R) Core(TM) i7-13620H
 
 How To Generate The Graphs From Current Data
-1. cd project-cc\e1
-2. Ensure all 15 json and txt files are in the folder
+1. Ensure all 15 json and 15 txt files are in the data\e1 folder
 2. Run the script of the graph you want to generate (pre-generated graphs pngs are at in the data\e1 folder)
-        ie. python e1_t1_plot.py
+        ie. python project-cc\e1_scripts\e1_t1_plot.py
    There is a script for each trial and additional script that combines all the trials with standard deviation
 
 How to Re-Generate The Data
 1. Initiate your VM
 2. Start the network
 ```bash
-cd data/e2
+cd project-cc
 sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --buf 1
 ```
 3. Enter the following lines, replacing the algorithm names and trial numbers accordingly.
@@ -118,7 +117,7 @@ The analysis and plots were regenerated from the raw files with (run from
 `project-cc`):
 
 ```bash
-python3 e2/pe2_plot.py
+python3 e2_scripts/pe2_plot.py
 ```
 
 ### Results
@@ -210,8 +209,8 @@ The analysis and plots were regenerated from the raw files with (run from
 `project-cc`):
 
 ```bash
-python3 e3/pe3_plot.py data/e3/e3_d40_reno_t1_snd0_ss.txt
-python3 e3/pe3_plot.py data/e3/e3_d40_cubic_t1_snd0_ss.txt
+python3 e3_scripts/pe3_plot.py data/e3/e3_d40_reno_t1_snd0_ss.txt
+python3 e3_scripts/pe3_plot.py data/e3/e3_d40_cubic_t1_snd0_ss.txt
 ```
 
 ### Results
@@ -292,7 +291,7 @@ The analysis and plots were regenerated from the raw files with (run from
 `project-cc`):
 
 ```bash
-python3 e4/pe4_plot.py
+python3 e4_scripts/pe4_plot.py
 ```
 
 ### Results
@@ -370,6 +369,13 @@ The analysis and plot were regenerated from the raw files with:
 ```bash
 python3 project-cc/e5_scripts/e5_analysis.py
 ```
+Run from the repository root:
+
+    python3 project-cc/e5_scripts/e5_analysis.py
+
+Outputs are written to project-cc/data/e5/:
+    e5_results.csv
+    e5_throughput.png
 
 The automation starts the `ss` sampler before each 60-second iperf3 flow. It
 skips the first 5 seconds of each JSON file when calculating steady-state
@@ -480,6 +486,7 @@ Copy the results to the repository and analyze them from the Mac:
 multipass transfer --recursive cc:data/e6 project-cc/data/
 python3 project-cc/e6_scripts/e6_analysis.py --data-dir project-cc/data/e6
 ```
+The default input/output directory is project-cc/data/e6.
 
 
 ### Results
