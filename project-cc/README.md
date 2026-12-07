@@ -219,7 +219,7 @@ sudo python3 e5_automation.py --skip-existing
 The analysis and plot were regenerated from the raw files with:
 
 ```bash
-python3 project-cc/e5/e5_analysis.py
+python3 project-cc/e5_scripts/e5_analysis.py
 ```
 
 The automation starts the `ss` sampler before each 60-second iperf3 flow. It
@@ -329,7 +329,7 @@ Copy the results to the repository and analyze them from the Mac:
 
 ```bash
 multipass transfer --recursive cc:data/e6 project-cc/data/
-python3 project-cc/e6/e6_analysis.py --data-dir project-cc/data/e6
+python3 project-cc/e6_scripts/e6_analysis.py --data-dir project-cc/data/e6
 ```
 
 

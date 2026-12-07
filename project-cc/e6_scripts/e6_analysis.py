@@ -3,7 +3,7 @@
 
 Run from the repository root:
 
-    python3 project-cc/e6/e6_analysis.py
+    python3 project-cc/e6_scripts/e6_analysis.py
 
 The default input/output directory is project-cc/data/e6.
 """
