@@ -317,18 +317,6 @@ about 2 × BDP in flight (from the algorithm). At 4 × BDP, the buffer is large 
 while BBR limits its data in flight, so CUBIC wins with 59%. Jain's index shows the same pattern, as 0.530 at 0.1 × BDP is close to 0.5, which means one flow dominates, and it rises to 0.625 at 1 × BDP and 0.966 at 4 × BDP, where the split is nearly even.
 
 BBR keeps 2 × (link speed × minimum RTT) in flight with lowest RTT it saw in the last 10 seconds. When running BBR by itself E2, BBR used the true minimum RTT of about 20 ms. However in this experiment, CUBIC keeps the queue full, so BBR's minimum RTT may be higher, which leads to more data in flight, which may explain why still BBR gets ~41% of the throughput at 4 × BDP.
-Line 2 runs in the foreground, so the prompt returns when the flow ends. When it does, look at what you recorded:
-
-```
-mininet> sh head -20 demo_ss.txt
-mininet> sh grep -o 'cwnd:[0-9]*' demo_ss.txt | head -40
-mininet> sh python3 -c "import json; d = json.load(open('demo.json')); print([round(i['sum']['bits_per_second'] / 1e6, 1) for i in d['intervals']])"
-mininet> exit
-```
-
-- `demo_ss.txt` holds a timestamp line, then the `ss` output: `cwnd:` (packets), `rtt:` (ms), `bytes_acked:`, and more.
-- **Each sample shows two connections.** `iperf3` opens a control connection to port 5201 next to the data connection. The data connection is the one with the much larger `bytes_acked:`. Only its cwnd is interesting.
-- `demo.json` holds one throughput value per 0.5 s interval, which the last command prints in Mbps.
 
 ## E5. Random (non-congestion) loss -----------------------------------------------------------------------
 
