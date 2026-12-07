@@ -7,7 +7,7 @@ The default experiment is:
     Both flows use the same algorithm and the same RTT.
 
 Run a clean E6 experiment with:
-    sudo python3 e6_automation.py --algorithms reno cubic bbr --trials 10
+    sudo python3 e6_scripts/e6_automation.py --algorithms reno cubic bbr --trials 10
 
 Results are written to data/e6 by default.
 """

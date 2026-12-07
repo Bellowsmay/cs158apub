@@ -353,15 +353,31 @@ The experiment used the shared dumbbell topology with one flow from `snd0` to
 - loss settings: `0.01`, `0.1`, `0.5`, `1`, and `2` percent
 - trials: 5 per algorithm and loss setting, for 75 trials total
 
+Run E5 inside the Multipass VM. From `project-cc` on the Mac, copy the shared
+topology and E5 automation script into the VM:
+
+```bash
+multipass exec cc -- mkdir -p /home/ubuntu/e5_scripts
+multipass transfer dumbbell.py cc:/home/ubuntu/dumbbell.py
+multipass transfer e5_scripts/e5_automation.py cc:/home/ubuntu/e5_scripts/e5_automation.py
+```
+
 The VM environment was Multipass on an Apple Silicon Mac: Ubuntu 26.04.1 LTS,
 Linux kernel 7.0.0-43-generic, 2 vCPUs, 4 GB RAM, and a 10 GB disk. CPU-awake
 loops were left running during Mininet experiments to keep emulated timers
 stable.
 
-The automated collection command was:
+The automated collection command inside the VM is:
 
 ```bash
-sudo python3 e5_automation.py --skip-existing
+sudo python3 e5_scripts/e5_automation.py --skip-existing
+```
+
+When it finishes, copy the generated E5 data back to the repository from the
+Mac:
+
+```bash
+multipass transfer --recursive cc:data/e5 project-cc/data/
 ```
 
 The analysis and plot were regenerated from the raw files with:
@@ -369,18 +385,11 @@ The analysis and plot were regenerated from the raw files with:
 ```bash
 python3 project-cc/e5_scripts/e5_analysis.py
 ```
-Run from the repository root:
 
-    python3 project-cc/e5_scripts/e5_analysis.py
 
 Outputs are written to project-cc/data/e5/:
     e5_results.csv
     e5_throughput.png
-
-The automation starts the `ss` sampler before each 60-second iperf3 flow. It
-skips the first 5 seconds of each JSON file when calculating steady-state
-throughput. The sampler selects the data socket using the largest
-`bytes_acked` value because iperf3 also creates a control socket.
 
 ### Results
 
@@ -470,20 +479,33 @@ The automation starts both TCP-state samplers before the experiment, starts
 `snd0`, waits for a monotonic 20-second deadline, and then starts `snd1`. Each
 trial stores metadata containing the measured `iperf3` start times.
 
-Run the collection inside the Multipass VM with:
+From `project-cc` on the Mac, create the VM folder and copy the E6 automation
+script into the VM:
 
 ```bash
-sudo python3 e6_automation.py \
+multipass exec cc -- mkdir -p /home/ubuntu/e6_scripts
+multipass transfer e6_scripts/e6_automation.py cc:/home/ubuntu/e6_scripts/e6_automation.py
+```
+
+Then run the collection inside the Multipass VM with:
+
+```bash
+sudo python3 e6_scripts/e6_automation.py \
   --algorithms reno cubic bbr \
   --trials 10 \
   --duration 60 \
   --join-delay 20
 ```
 
-Copy the results to the repository and analyze them from the Mac:
+When it finishes, copy the generated E6 data to the repository from the Mac:
 
 ```bash
 multipass transfer --recursive cc:data/e6 project-cc/data/
+```
+
+Then analyze the copied data on the Mac:
+
+```bash
 python3 project-cc/e6_scripts/e6_analysis.py --data-dir project-cc/data/e6
 ```
 The default input/output directory is project-cc/data/e6.

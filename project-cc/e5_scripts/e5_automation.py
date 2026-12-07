@@ -3,11 +3,11 @@
 
 Run inside the Ubuntu VM:
 
-    sudo python3 e5_automation.py --losses 0.01 --algorithms reno --trials 1
+    sudo python3 e5_scripts/e5_automation.py --losses 0.01 --algorithms reno --trials 1
 
 For the complete E5 collection, use:
 
-    sudo python3 e5_automation.py --skip-existing
+    sudo python3 e5_scripts/e5_automation.py --skip-existing
 
 The script starts the sampler before each iperf3 flow, waits for the flow,
 then gives the sampler five extra seconds to exit. It starts a fresh Mininet
