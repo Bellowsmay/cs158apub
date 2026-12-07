@@ -1,0 +1,15 @@
+{
+  "experiment": "e6_late_join",
+  "algorithm": "reno",
+  "trial": 7,
+  "duration_s": 60,
+  "requested_join_delay_s": 20.0,
+  "actual_join_delay_s": 20.04200005531311,
+  "command_join_delay_s": 20.00019614300254,
+  "snd0_start_unix_s": 1796561965.593,
+  "snd1_start_unix_s": 1796561985.635,
+  "snd0_command_unix_s": 1796561965.5422432,
+  "snd1_command_unix_s": 1796561985.542445,
+  "sampler_lead_s": 1,
+  "sampler_tail_s": 5
+}

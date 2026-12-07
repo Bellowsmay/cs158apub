@@ -270,3 +270,130 @@ retransmission timers, duplicate acknowledgments, and other implementation
 effects. CUBIC does not need to match Mathis because Mathis models Reno-like
 loss response, while BBR is based primarily on bandwidth and propagation-delay
 estimation.
+
+## E6. Late flow join and fairness convergence
+
+### Research question
+
+When a second TCP flow using the same congestion-control algorithm joins an
+existing flow 20 seconds late, how quickly do the two flows converge to a fair
+bandwidth split?
+
+Each trial uses two flows with the same algorithm:
+
+```text
+snd0 → rcv0: starts at t = 0 s
+snd1 → rcv1: starts at t = 20 s
+```
+
+The sender and receiver names identify endpoints. They are not different
+congestion-control algorithms. Each trial uses the same algorithm on both
+flows: Reno/Reno, CUBIC/CUBIC, or BBR/BBR.
+
+### Hypothesis
+
+The late flow should initially receive less bandwidth because the first flow
+already has an established congestion window. Reno, CUBIC, and BBR may
+converge at different speeds because they respond differently to queueing,
+loss, pacing, and congestion-window changes.
+
+### Setup and reproduction
+
+The clean confirmation experiment used:
+
+- shared dumbbell topology from `dumbbell.py`
+- bottleneck capacity: 50 Mbps
+- one-way link delay: 10 ms, giving approximately 20 ms base RTT
+- buffer: 1 × BDP = 83 packets
+- configured random loss: 0%
+- flow duration: 60 seconds
+- late-flow join time: 20 seconds
+- algorithms: Reno, CUBIC, and BBR
+- trials: 10 per algorithm, 30 trials total
+
+The automation starts both TCP-state samplers before the experiment, starts
+`snd0`, waits for a monotonic 20-second deadline, and then starts `snd1`. Each
+trial stores metadata containing the measured `iperf3` start times.
+
+Run the collection inside the Multipass VM with:
+
+```bash
+sudo python3 e6_automation.py \
+  --algorithms reno cubic bbr \
+  --trials 10 \
+  --duration 60 \
+  --join-delay 20
+```
+
+Copy the results to the repository and analyze them from the Mac:
+
+```bash
+multipass transfer --recursive cc:data/e6 project-cc/data/
+python3 project-cc/e6/e6_analysis.py --data-dir project-cc/data/e6
+```
+
+
+### Results
+
+| Algorithm | Trials | 95% convergence | 100% convergence | Mean stable Jain fairness |
+|---|---:|---:|---:|---:|
+| Reno | 10 | 3.00 s | 6.30 s | 0.972 |
+| CUBIC | 10 | 3.80 s | 8.45 s | 0.972 |
+| BBR | 10 | 3.40 s | 6.45 s | 0.965 |
+
+Convergence is measured two ways: the first time the one-second Jain fairness
+value reaches 95% of the trial's final stable fairness, and the first time it
+reaches 100%, with either condition required to hold for three consecutive
+windows.
+The stable fairness values are close for all three algorithms, so the main
+difference is how quickly the late flow catches up.
+
+Stable fairness is the average Jain fairness over the final 20 one-second
+windows of each trial.
+
+The first-second averages for the late `snd1` flow were:
+
+| Metric | Reno | CUBIC | BBR |
+|---|---:|---:|---:|
+| Throughput | 19.1 Mbps | 12.5 Mbps | 38.3 Mbps |
+| `cwnd` | 47.9 packets | 34.0 packets | 144.4 packets |
+| RTT | 31.9 ms | 33.4 ms | 39.0 ms |
+
+Before the join, the established flows had similar congestion windows:
+
+| Metric for `snd0`, 15–20 s | Reno | CUBIC | BBR |
+|---|---:|---:|---:|
+| `cwnd` | 126.1 packets | 132.4 packets | 199.5 packets |
+| RTT | 32.1 ms | 32.6 ms | 30.2 ms |
+| Throughput | 46.7 Mbps | 46.8 Mbps | 47.0 Mbps |
+
+![E6 fairness after a late flow joins](data/e6/e6_fairness.png)
+
+![E6 throughput after a late flow joins](data/e6/e6_throughput.png)
+
+![E6 congestion window after a late flow joins](data/e6/e6_cwnd.png)
+
+### Interpretation
+
+The new 30-trial run shows a modest and variable difference between the
+algorithms. CUBIC had the slowest convergence under both definitions. At the
+95% threshold, CUBIC took 3.80 seconds on average; at the 100% threshold, it
+took 8.45 seconds. All three algorithms ended with
+high stable fairness, approximately 0.97–0.98.
+
+During the first second after joining, the CUBIC late flow had the lowest
+throughput and congestion window, while BBR had the highest. This is consistent
+with the established flow's state at the join affecting how much room the new
+flow initially has. CUBIC's less aggressive multiplicative reduction may also
+allow an established flow to retain more of its window after congestion, which
+is a plausible contributor to slower catch-up. However, the pre-join
+measurements do not show CUBIC's established flow dramatically overloading the
+link: its throughput, RTT, and `cwnd` were close to Reno's. Therefore, the data
+does not prove that one mechanism alone caused the difference.
+
+BBR was reasonably close to Reno in convergence time and had the highest stable
+fairness in this run, although its first-second late-flow throughput and `cwnd`
+were much higher. This is consistent with BBR using a model-based, paced
+sending strategy rather than relying primarily on loss-driven window growth.
+The experiment supports modest differences in convergence speed, not a claim
+that one algorithm always dominates.
