@@ -1,8 +1,10 @@
 import re
 import matplotlib.pyplot as plt
 import numpy as np
+from pathlib import Path
 
 #Note: only use the values that are greater than 186 (the control bytes_acked)
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "e1"
 
 def parse_file(filename):
     samples = []        #The list of samples (timestamp, cwnd, bytes acked)
@@ -56,7 +58,7 @@ def calculate_statistics(algorithm):
 
     # Parse all 5 trials
     for trial in range(1, 6):
-        filename = f"e1_b1_{algorithm}_t{trial}_ss.txt"
+        filename = DATA_DIR / f"e1_b1_{algorithm}_t{trial}_ss.txt"
         timestamps, cwnd_values = parse_file(filename)
         trials.append((timestamps, cwnd_values))
 
@@ -105,26 +107,3 @@ plt.title("E1: TCP Congestion Window Comparison With STD")
 plt.legend()
 plt.grid(True)
 plt.show()
-"""
-trial = 5
-reno_file_name = f"e1_b1_reno_t{trial}_ss.txt"
-cubic_file_name = f"e1_b1_cubic_t{trial}_ss.txt"
-bbr_file_name = f"e1_b1_bbr_t{trial}_ss.txt"
-graph_name = f"E1: TCP Congestion Window Comparison T{trial}"
-
-reno_time, reno_cwnd = parse_file(reno_file_name)
-cubic_time, cubic_cwnd = parse_file(cubic_file_name)
-bbr_time, bbr_cwnd = parse_file(bbr_file_name)
-
-# Plot all three algorithms
-plt.plot(reno_time, reno_cwnd, label="Reno")
-plt.plot(cubic_time, cubic_cwnd, label="CUBIC")
-plt.plot(bbr_time, bbr_cwnd, label="BBR")
-
-plt.xlabel("Time (seconds)")
-plt.ylabel("Congestion Window (packets)")
-plt.title(graph_name)
-plt.legend()
-plt.grid(True)
-plt.show()
-"""

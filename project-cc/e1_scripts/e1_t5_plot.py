@@ -1,13 +1,15 @@
 import re
 import matplotlib.pyplot as plt
-import numpy as np
+from pathlib import Path
 
 #Note: only use the values that are greater than 186 (the control bytes_acked)
 
-trial = 4
-reno_file_name = f"e1_b1_reno_t{trial}_ss.txt"
-cubic_file_name = f"e1_b1_cubic_t{trial}_ss.txt"
-bbr_file_name = f"e1_b1_bbr_t{trial}_ss.txt"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "e1"
+
+trial = 5
+reno_file_name = DATA_DIR / f"e1_b1_reno_t{trial}_ss.txt"
+cubic_file_name = DATA_DIR / f"e1_b1_cubic_t{trial}_ss.txt"
+bbr_file_name = DATA_DIR / f"e1_b1_bbr_t{trial}_ss.txt"
 graph_name = f"E1: TCP Congestion Window Comparison T{trial}"
 
 def parse_file(filename):
