@@ -3,7 +3,7 @@
 
 Run from the repository root:
 
-    python3 project-cc/e5/e5_analysis.py
+    python3 project-cc/e5_scripts/e5_analysis.py
 
 Outputs are written to project-cc/data/e5/:
     e5_results.csv
